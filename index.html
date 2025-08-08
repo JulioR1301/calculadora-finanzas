@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calculadora TIR y WACC</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 800px;
+      margin: auto;
+      padding: 20px;
+    }
+    label {
+      display: block;
+      margin-top: 10px;
+    }
+    input {
+      width: 100%;
+      padding: 8px;
+      margin-top: 4px;
+    }
+    button {
+      margin-top: 10px;
+      padding: 8px 12px;
+      margin-right: 5px;
+    }
+    #resultado {
+      margin-top: 20px;
+      white-space: pre-line;
+      font-weight: bold;
+    }
+    canvas {
+      margin-top: 20px;
+    }
+  </style>
+  <!-- Chart.js library for graphs -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <h1>Calculadora TIR & WACC</h1>
+
+  <label>
+    Inversión inicial:
+    <input id="inversion" type="number" placeholder="Ingresa la inversión inicial">
+  </label>
+
+  <label>
+    Flujos de caja (separados por comas):
+    <input id="flujos" type="text" placeholder="Ej: 300000,350000,400000">
+  </label>
+
+  <label>
+    WACC (%):
+    <input id="wacc" type="number" placeholder="Ej: 12">
+  </label>
+
+  <button onclick="calcular()">Calcular</button>
+  <button onclick="cargarEjemplo(1)">Ejemplo 1</button>
+  <button onclick="cargarEjemplo(2)">Ejemplo 2</button>
+  <button onclick="cargarEjemplo(3)">Ejemplo 3</button>
+  <button onclick="exportarCSV()">Exportar CSV</button>
+
+  <div id="resultado"></div>
+  <canvas id="grafica" width="600" height="300"></canvas>
+
+  <script>
+    // Datos de ejemplo
+    const ejemplos = {
+      1: { inversion: 1000000, wacc: 12, flujos: [300000, 350000, 400000, 450000, 500000] },
+      2: { inversion: 2500000, wacc: 10, flujos: [600000, 700000, 800000, 900000, 1000000, 1100000] },
+      3: { inversion: 800000, wacc: 18, flujos: [150000, 120000, 90000, 60000, 40000] }
+    };
+
+    let chartInstance;
+
+    function cargarEjemplo(n) {
+      const ej = ejemplos[n];
+      document.getElementById('inversion').value = ej.inversion;
+      document.getElementById('wacc').value = ej.wacc;
+      document.getElementById('flujos').value = ej.flujos.join(',');
+    }
+
+    function calcular() {
+      const inversion = parseFloat(document.getElementById('inversion').value);
+      const wacc = parseFloat(document.getElementById('wacc').value) / 100;
+      const flujos = document.getElementById('flujos').value
+        .split(',')
+        .map(s => parseFloat(s.trim()))
+        .filter(num => !isNaN(num));
+
+      if (isNaN(inversion) || isNaN(wacc) || flujos.length === 0) {
+        alert('Por favor ingresa valores válidos.');
+        return;
+      }
+
+      const tir = calcularTIR(inversion, flujos);
+      const npv = calcularNPV(inversion, flujos, wacc);
+      const payback = calcularPayback(inversion, flujos);
+
+      const resultadoElem = document.getElementById('resultado');
+      resultadoElem.textContent =
+        `TIR: ${(tir * 100).toFixed(2)}%\n` +
+        `WACC: ${(wacc * 100).toFixed(2)}%\n` +
+        `VPN al WACC: ${npv.toFixed(2)}\n` +
+        `Payback: ${payback >= 0 ? payback.toFixed(2) + ' años' : 'No recuperado'}`;
+
+      dibujarGrafica(inversion, flujos);
+    }
+
+    function calcularTIR(inversion, flujos) {
+      let tasa = 0.1;
+      for (let iter = 0; iter < 1000; iter++) {
+        let npv = -inversion;
+        flujos.forEach((f, i) => {
+          npv += f / Math.pow(1 + tasa, i + 1);
+        });
+        if (Math.abs(npv) < 1e-6) break;
+        // Derivada aproximada para Newton-Raphson
+        let dNPV = 0;
+        flujos.forEach((f, i) => {
+          dNPV += -(i + 1) * f / Math.pow(1 + tasa, i + 2);
+        });
+        tasa = tasa - npv / dNPV;
+        if (tasa < -0.999) {
+          tasa = -0.999;
+          break;
+        }
+      }
+      return tasa;
+    }
+
+    function calcularNPV(inversion, flujos, wacc) {
+      let npv = -inversion;
+      flujos.forEach((f, i) => {
+        npv += f / Math.pow(1 + wacc, i + 1);
+      });
+      return npv;
+    }
+
+    function calcularPayback(inversion, flujos) {
+      let acumulado = -inversion;
+      for (let i = 0; i < flujos.length; i++) {
+        acumulado += flujos[i];
+        if (acumulado >= 0) {
+          // payback exacto: tiempo completo hasta anterior + fracción del siguiente año
+          const exceso = acumulado - flujos[i];
+          const restante = inversion - exceso;
+          return i + (restante / flujos[i]);
+        }
+      }
+      return -1; // no recuperado
+    }
+
+    function dibujarGrafica(inversion, flujos) {
+      const labels = ['0'].concat(flujos.map((_, i) => (i + 1).toString()));
+      const data = [-inversion].concat(flujos);
+      const ctx = document.getElementById('grafica').getContext('2d');
+      if (chartInstance) {
+        chartInstance.destroy();
+      }
+      chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Flujos de caja',
+            data: data
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+            title: { display: true, text: 'Flujos de caja e inversión inicial' }
+          }
+        }
+      });
+    }
+
+    function exportarCSV() {
+      const inversion = document.getElementById('inversion').value;
+      const wacc = document.getElementById('wacc').value;
+      const flujos = document.getElementById('flujos').value;
+      const contenido = `Inversión inicial,WACC,Flujos\n${inversion},${wacc},"${flujos}"`;
+      const blob = new Blob([contenido], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'datos_calculadora.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
